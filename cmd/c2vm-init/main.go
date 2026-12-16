@@ -5,7 +5,8 @@
 // layer on top, switches to it, sets up the minimum a container
 // expects, runs the image's command as the image's user, and stops the
 // VM when the command exits, after reporting its exit status to the
-// host.
+// host. In system mode, it hands PID 1 to the image's own init once it
+// has switched to the image, instead.
 package main
 
 import (
@@ -43,6 +44,18 @@ func main() {
 		// c2vm checks the init it boots, unless it's older than that
 		// check.
 		logf("this c2vm-init speaks %q, and c2vm %q: boot the c2vm-init built with c2vm", guest.Protocol, config.Protocol)
+		shutdown(config.Shutdown)
+	}
+
+	if config.System {
+		// bootSystem only returns if the image's init can't run. The
+		// status tells the host so: without one, a VM in system mode that
+		// powers off stopped cleanly.
+		logf("%v", bootSystem(config))
+		logf("exiting with status 1, shutting down")
+		if err := reportStatus(guest.Status{Code: 1}); err != nil {
+			logf("reporting the exit status: %v", err)
+		}
 		shutdown(config.Shutdown)
 	}
 
@@ -275,6 +288,32 @@ func run(config guest.Config, conns *[]*os.File) (status guest.Status, err error
 
 	status.Code, err = reap(cmd.Process.Pid)
 	return status, err
+}
+
+// bootSystem assembles the root and mounts the shares, as for a command,
+// then execs the image's own init, which keeps PID 1. That init mounts
+// /proc, /sys, /run and the rest itself, and sets up /etc, so bootSystem
+// doesn't. It returns only if the image's init can't run.
+func bootSystem(config guest.Config) error {
+	if err := switchRoot(config.Scratch); err != nil {
+		return err
+	}
+	if err := mountShares(config.Mounts); err != nil {
+		return err
+	}
+	// The kernel configured the network before init started, and the
+	// image's network manager takes it over, with the same MAC address.
+	logAddresses()
+
+	path, err := guest.FindSystemInit("/")
+	if err != nil {
+		return err
+	}
+	logf("starting %s", path)
+	// With the environment the kernel gave init, as it would give the
+	// image's init.
+	err = unix.Exec(path, []string{path}, os.Environ())
+	return fmt.Errorf("starting %s: %w", path, err)
 }
 
 // dialHost connects to port on the host, over vsock. The socket it

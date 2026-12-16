@@ -28,9 +28,11 @@ const panicGrace = time.Second
 // panic. The kernel waits forever after a panic (panic=0): the host
 // stops the VM. With panic=N, it would reboot, and
 // Virtualization.framework restarts a guest that reboots without
-// telling the host, so the command would run again and again. Only the
-// kernel and init write to this console, so the command's output can't
-// pass for a panic.
+// telling the host, so the command would run again and again. In job
+// mode, only the kernel and init write to this console, so the command's
+// output can't pass for a panic. In system mode, systemd and the units
+// it starts write to it too, and a line that looks like a panic stops
+// the VM as one.
 type console struct {
 	// port is the console's side of the pipes, for the VM. Nothing
 	// writes to idle, which keeps its input open.
