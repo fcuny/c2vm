@@ -3,11 +3,14 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
 	"syscall"
 	"testing"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 
 	"fcuny.net/c2vm/internal/guest"
 	"fcuny.net/c2vm/internal/vm"
@@ -167,6 +170,80 @@ func TestParseBootVolumeErrors(t *testing.T) {
 		if _, err := parseBoot(append(args, "alpine")); err == nil {
 			t.Errorf("parseBoot(%q) succeeded, want an error", args)
 		}
+	}
+}
+
+func TestParseBootSystem(t *testing.T) {
+	dir := t.TempDir()
+	// -t, -v and -scratch apply to system mode.
+	opts, err := parseBoot([]string{"-system", "-t", "-v", dir + ":/data", "-scratch", "20G", "fedora-bootc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !opts.system || !opts.tty {
+		t.Errorf("system = %v, tty = %v, want both set", opts.system, opts.tty)
+	}
+
+	opts, err = parseBoot([]string{"fedora-bootc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if opts.system {
+		t.Error("system is set without -system")
+	}
+
+	// What's for a command doesn't apply yet.
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"-system", "fedora-bootc", "--", "true"}, "doesn't run a command"},
+		{[]string{"-system", "-i", "fedora-bootc"}, "-i"},
+		{[]string{"-system", "-e", "A=1", "fedora-bootc"}, "-e"},
+	} {
+		err := bootErr(tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("parsing %q = %v, want an error containing %q", tc.args, err, tc.want)
+		}
+	}
+}
+
+func TestGuestConfig(t *testing.T) {
+	image := ocispec.ImageConfig{
+		Entrypoint: []string{"/entrypoint"},
+		Cmd:        []string{"serve"},
+		Env:        []string{"A=1"},
+		User:       "app",
+		WorkingDir: "/srv",
+	}
+
+	config, err := guestConfig(bootOptions{command: []string{"sh"}, env: envFlag{"B=2"}, tty: true}, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"/entrypoint", "sh"}; !slices.Equal(config.Args, want) {
+		t.Errorf("args = %q, want %q", config.Args, want)
+	}
+	if want := []string{"A=1", "B=2", "TERM=" + defaultTerm}; !slices.Equal(config.Env, want) {
+		t.Errorf("env = %q, want %q", config.Env, want)
+	}
+	if config.System {
+		t.Error("system is set without -system")
+	}
+
+	// The image's own init runs: nothing of its command applies.
+	config, err = guestConfig(bootOptions{system: true, tty: true}, image)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := guest.Config{Protocol: guest.Protocol, System: true}
+	if !reflect.DeepEqual(config, want) {
+		t.Errorf("config = %+v, want %+v", config, want)
+	}
+
+	// Nor does the image need a command.
+	if _, err := guestConfig(bootOptions{system: true}, ocispec.ImageConfig{}); err != nil {
+		t.Errorf("an image without a command: %v", err)
 	}
 }
 

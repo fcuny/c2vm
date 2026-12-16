@@ -39,6 +39,15 @@ type Spec struct {
 	// MAC is the MAC address of the VM's network interface. The
 	// backend picks a random one when it's nil.
 	MAC net.HardwareAddr
+	// System boots the image as a machine, with its own init (see
+	// guest.Config.System). No command runs, so the VM powering off
+	// without reporting an exit status is a clean stop.
+	System bool
+	// Rows, Columns and Term describe the terminal, when TTY is set, for
+	// the image's init to set on the console in system mode. In job
+	// mode, init gets them in its configuration instead.
+	Rows, Columns uint16
+	Term          string
 }
 
 // ScratchDevice is the scratch disk's device in the VM: the drive after

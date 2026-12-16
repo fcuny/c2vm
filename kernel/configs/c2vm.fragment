@@ -41,6 +41,31 @@ CONFIG_VFAT_FS=y
 CONFIG_NLS_CODEPAGE_437=y
 CONFIG_NLS_ISO8859_1=y
 
+# c2vm boot -system runs the image's systemd as PID 1. These are the
+# options systemd's README says must be on, with DEVTMPFS, SYSFS and
+# PROC_FS above: the required ones, the namespaces PrivateNetwork= and
+# PrivateUsers= make "effectively required", and the "strongly
+# recommended" ones. Some it says should be off are on:
+# FW_LOADER_USER_HELPER, and RT_GROUP_SCHED without
+# RT_GROUP_SCHED_DEFAULT_DISABLED, which can keep units that ask for
+# realtime scheduling from starting.
+CONFIG_CGROUPS=y
+CONFIG_INOTIFY_USER=y
+CONFIG_SIGNALFD=y
+CONFIG_TIMERFD=y
+CONFIG_EPOLL=y
+CONFIG_UNIX=y
+CONFIG_FHANDLE=y
+CONFIG_DMIID=y
+CONFIG_NET_NS=y
+CONFIG_USER_NS=y
+CONFIG_AUTOFS_FS=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_EXT4_FS_POSIX_ACL=y
+CONFIG_SECCOMP=y
+CONFIG_SECCOMP_FILTER=y
+
 # ip=dhcp on the command line.
 CONFIG_IP_PNP=y
 CONFIG_IP_PNP_DHCP=y
