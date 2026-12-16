@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +30,66 @@ import (
 // kernel, and a panic leaves it waiting, whatever its configuration
 // says, for the host to see the panic on the console and stop the VM.
 const commandLine = "console=hvc1 ip=dhcp quiet oops=panic panic=0"
+
+// systemCommandLine is the command line in system mode.
+//
+// It turns SELinux off. Images that enable it, as Fedora's and CentOS's
+// do, would have systemd load their policy over files without labels:
+// bootc images keep theirs in the ostree repository, for bootc install
+// to apply, not on the files c2vm boots. The policy then denies systemd
+// its own mounts, /run among them, and the boot stops.
+//
+// It also keeps systemd from starting a getty on the kernel's console,
+// as it does on every console= one: that console's input is a pipe
+// nothing writes to, so its login prompt, on stderr, can't be used, and
+// shows up next to the command console's.
+const systemCommandLine = commandLine + " selinux=0 systemd.mask=serial-getty@hvc1.service"
+
+// kernelCommandLine returns the command line to boot spec with.
+func kernelCommandLine(spec vm.Spec) string {
+	if !spec.System {
+		return commandLine
+	}
+	line := systemCommandLine
+	if spec.TTY {
+		line += consoleOptions(spec)
+	}
+	return line
+}
+
+// consoleOptions returns the systemd options that set the terminal's size
+// and TERM on the command console, each with a leading space. No init of
+// c2vm's runs once the image's has started, to set them as in job mode:
+// systemd applies them to the console whenever a unit resets it, as its
+// getty's does. The size doesn't follow the host's afterwards.
+func consoleOptions(spec vm.Spec) string {
+	console := strings.TrimPrefix(guest.CommandConsole, "/dev/")
+	var opts string
+	if spec.Rows != 0 && spec.Columns != 0 {
+		opts += fmt.Sprintf(" systemd.tty.rows.%s=%d systemd.tty.columns.%s=%d", console, spec.Rows, console, spec.Columns)
+	}
+	if validTerm(spec.Term) {
+		opts += fmt.Sprintf(" systemd.tty.term.%s=%s", console, spec.Term)
+	}
+	return opts
+}
+
+// validTerm reports whether term is a terminal name that can go on the
+// command line as is: one with a space or a quote would add options.
+// c2vm passes a constant today, but the host's TERM would need this.
+func validTerm(term string) bool {
+	if term == "" {
+		return false
+	}
+	for _, r := range term {
+		ok := r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' ||
+			r == '-' || r == '_' || r == '.' || r == '+'
+		if !ok {
+			return false
+		}
+	}
+	return true
+}
 
 // bootDeadline is how long init has to report it started (see
 // guest.UpPort) once the VM has. Before init runs, the kernel configures
@@ -89,7 +150,7 @@ type serialPort struct{ input, output *os.File }
 // console, hvc0, and the kernel's, hvc1.
 func configuration(spec vm.Spec, command, kernel vz.SerialPortAttachment) (*vz.VirtualMachineConfiguration, error) {
 	bootLoader, err := vz.NewLinuxBootLoader(spec.Kernel,
-		vz.WithCommandLine(commandLine),
+		vz.WithCommandLine(kernelCommandLine(spec)),
 		vz.WithInitrd(spec.Initrd),
 	)
 	if err != nil {
@@ -403,11 +464,15 @@ func (s *session) boot(ctx context.Context, deadline time.Duration) (int, error)
 	}
 
 	if s.spec.TTY {
-		stop, err := sendResizes(host, int(os.Stdin.Fd()))
-		if err != nil {
-			return 0, err
+		// In system mode, nothing in the guest follows the size: the
+		// command line sets it once (see consoleOptions).
+		if !s.spec.System {
+			stop, err := sendResizes(host, int(os.Stdin.Fd()))
+			if err != nil {
+				return 0, err
+			}
+			defer stop()
 		}
-		defer stop()
 		if err := s.rawTerminal(); err != nil {
 			return 0, err
 		}
@@ -442,26 +507,19 @@ func (s *session) boot(ctx context.Context, deadline time.Duration) (int, error)
 			case vz.VirtualMachineStateStopped:
 				log.Print("vm stopped")
 				// init waits for the status to be read before it stops
-				// the VM, so it's there if it was sent. When c2vm stopped
-				// the VM itself, while the output was still being written,
-				// the output is cut short because of that.
+				// the VM, so it's there if it was sent.
+				var reported *status
 				select {
 				case s := <-statuses:
-					if s.err == nil || (!panicked && interrupted == 0) {
-						return s.code, s.err
-					}
+					reported = &s
 				default:
 				}
-				if panicked {
-					return 0, errors.New("the guest kernel panicked")
-				}
-				if interrupted != 0 {
-					return 128 + int(interrupted), nil
-				}
-				if stuck {
-					return 0, errBootStuck
-				}
-				return 0, errors.New("the vm stopped without reporting the command's exit status")
+				return stopped(reported, stopCause{
+					panicked:    panicked,
+					interrupted: interrupted,
+					stuck:       stuck,
+					system:      s.spec.System,
+				})
 			case vz.VirtualMachineStateError:
 				return 0, errors.New("the vm stopped with an error")
 			}
@@ -527,6 +585,46 @@ func (s *session) boot(ctx context.Context, deadline time.Duration) (int, error)
 			return 0, ctx.Err()
 		}
 	}
+}
+
+// stopCause is what the host knows of why the VM stopped, apart from
+// the status init reports.
+type stopCause struct {
+	// panicked is the guest kernel panicking.
+	panicked bool
+	// interrupted is the signal c2vm stopped the VM for, Ctrl-] counting
+	// as SIGINT.
+	interrupted syscall.Signal
+	// stuck is c2vm stopping the VM because init didn't start in time.
+	stuck bool
+	// system is the VM booting the image's own init, which runs no
+	// command (see vm.Spec.System).
+	system bool
+}
+
+// stopped returns what Run returns once the VM has stopped: the status
+// init reported, when there's one, or the reason the VM stopped. When
+// c2vm stopped the VM itself, while the output was still being written,
+// the output is cut short because of that, so the reason wins over the
+// status. In system mode, the guest powering off without a status is a
+// clean stop: no command ran. init reports a status in system mode only
+// when it fails before handing over to the image's init.
+func stopped(reported *status, cause stopCause) (int, error) {
+	if reported != nil && (reported.err == nil || (!cause.panicked && cause.interrupted == 0)) {
+		return reported.code, reported.err
+	}
+	switch {
+	case cause.panicked:
+		return 0, errors.New("the guest kernel panicked")
+	case cause.interrupted != 0:
+		return 128 + int(cause.interrupted), nil
+	case cause.stuck:
+		return 0, errBootStuck
+	case cause.system:
+		log.Print("the guest powered off")
+		return 0, nil
+	}
+	return 0, errors.New("the vm stopped without reporting the command's exit status")
 }
 
 // status is the command's exit status, or why c2vm fails though the

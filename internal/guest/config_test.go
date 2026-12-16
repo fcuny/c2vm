@@ -41,7 +41,8 @@ func TestFromImageNoCommand(t *testing.T) {
 
 func TestConfigRoundTrip(t *testing.T) {
 	// Every field is set, so one that doesn't survive the trip to init,
-	// e.g. with a mistyped JSON name, is caught.
+	// e.g. with a mistyped JSON name, is caught. System, which rules out
+	// Args, has its own test.
 	want := Config{
 		Protocol:   Protocol,
 		Args:       []string{"sh", "-c", "echo 'hi'"},
@@ -65,6 +66,33 @@ func TestConfigRoundTrip(t *testing.T) {
 func TestConfigShutdownDefault(t *testing.T) {
 	if got := roundTrip(t, Config{Args: []string{"true"}}); got.Shutdown != ShutdownReboot {
 		t.Errorf("shutdown = %q, want %q", got.Shutdown, ShutdownReboot)
+	}
+}
+
+func TestConfigNoCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"protocol": "p"}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadConfig(path); err == nil {
+		t.Error("expected an error for a configuration without a command")
+	}
+}
+
+func TestConfigSystemNoCommand(t *testing.T) {
+	got := roundTrip(t, Config{Protocol: Protocol, System: true})
+	if !got.System || len(got.Args) != 0 {
+		t.Errorf("got %+v, want system mode without a command", got)
+	}
+}
+
+func TestConfigSystemWithCommand(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"protocol": "p", "system": true, "args": ["true"]}`), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ReadConfig(path); err == nil {
+		t.Error("expected an error for a command in system mode")
 	}
 }
 
