@@ -139,16 +139,16 @@ sudo rm /var/db/dhcpd_leases
 
 ### Kernel
 
-`c2vm boot` pulls a kernel of a recent stable series, the one `cmd/c2vm/kernel.go` names, built with [a minimal config for microVMs](kernel/), from `ghcr.io/fcuny/c2vm-kernel:7.3` (for arm64, with the kernel in `/boot/kernel`, and the static `mkfs.ext4` for `-scratch` in `/sbin/mkfs.ext4`), and caches it. `-kernel` takes another image, a directory laid out like one (`boot/kernel`, and a static arm64 `sbin/mkfs.ext4` for `-scratch`), or a kernel file, which can't be used with `-scratch`. To extract the kernel yourself:
+`c2vm boot` pulls a kernel of a recent stable series, the one `cmd/c2vm/kernel.go` names, built with [a minimal config for microVMs](kernel/), from `ghcr.io/fcuny/c2vm-kernel:7.4` (for arm64, with the kernel in `/boot/kernel`, and the static `mkfs.ext4` for `-scratch` in `/sbin/mkfs.ext4`), and caches it. `-kernel` takes another image, a directory laid out like one (`boot/kernel`, and a static arm64 `sbin/mkfs.ext4` for `-scratch`), or a kernel file, which can't be used with `-scratch`. To extract the kernel yourself:
 
 ```sh
-crane export ghcr.io/fcuny/c2vm-kernel:7.3 - | tar -x boot/kernel
+crane export ghcr.io/fcuny/c2vm-kernel:7.4 - | tar -x boot/kernel
 ```
 
 Or with podman (the image has no command, so `create` needs a placeholder; the container is never started):
 
 ```sh
-podman create --name c2vm-kernel ghcr.io/fcuny/c2vm-kernel:7.3 none
+podman create --name c2vm-kernel ghcr.io/fcuny/c2vm-kernel:7.4 none
 podman export c2vm-kernel | tar -x boot/kernel
 podman rm c2vm-kernel
 ```
@@ -161,4 +161,4 @@ Virtualization.framework only lets binaries signed with the `com.apple.security.
 
 ### Testing
 
-`go test ./...` runs the unit tests, which don't boot anything. `make e2e` builds c2vm, with c2vm-init embedded, and boots VMs with them, from `alpine`, to check what commands see and do in the VM: their output and exit status, `-e`, `-i`, `-t`, `-v`, `-init`, `-scratch`, that VMs reuse MAC addresses, and that a VM whose init doesn't start is restarted (`C2VM_STUCK_BOOTS` makes c2vm treat its first boots as stuck). It boots the default kernel, or `C2VM_E2E_KERNEL`: an image, like `ghcr.io/fcuny/c2vm-kernel:7.3`, or by its absolute path a directory laid out like one, or a kernel file, with which the `-scratch` tests are skipped. It needs macOS on Apple silicon and the network. CI can't run it, as GitHub's macOS runners can't boot VMs: run it before opening a PR, and before [tagging a release](docs/releasing.md).
+`go test ./...` runs the unit tests, which don't boot anything. `make e2e` builds c2vm, with c2vm-init embedded, and boots VMs with them, from `alpine`, to check what commands see and do in the VM: their output and exit status, `-e`, `-i`, `-t`, `-v`, `-init`, `-scratch`, that VMs reuse MAC addresses, and that a VM whose init doesn't start is restarted (`C2VM_STUCK_BOOTS` makes c2vm treat its first boots as stuck). It boots the default kernel, or `C2VM_E2E_KERNEL`: an image, like `ghcr.io/fcuny/c2vm-kernel:7.4`, or by its absolute path a directory laid out like one, or a kernel file, with which the `-scratch` tests are skipped. It needs macOS on Apple silicon and the network. CI can't run it, as GitHub's macOS runners can't boot VMs: run it before opening a PR, and before [tagging a release](docs/releasing.md).

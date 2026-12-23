@@ -53,9 +53,9 @@ Without c2vm, `make-rootfs.sh` and `boot-vz.sh` boot a kernel with vfkit and a m
 
 ```sh
 # Extract the kernel for the host's architecture, with crane...
-crane export ghcr.io/fcuny/c2vm-kernel:7.3 - | tar -x boot/kernel
+crane export ghcr.io/fcuny/c2vm-kernel:7.4 - | tar -x boot/kernel
 # ...or with podman.
-podman create --name c2vm-kernel ghcr.io/fcuny/c2vm-kernel:7.3 none
+podman create --name c2vm-kernel ghcr.io/fcuny/c2vm-kernel:7.4 none
 podman export c2vm-kernel | tar -x boot/kernel
 podman rm c2vm-kernel
 
