@@ -223,6 +223,9 @@ type bootOptions struct {
 	// writable layer, in bytes. Without it, the writable layer is a
 	// tmpfs.
 	scratch sizeFlag
+	// system boots the image as a machine, with its own init as PID 1,
+	// instead of running its command.
+	system bool
 }
 
 // The sizes -scratch accepts. Below the minimum, ext4's own metadata
@@ -404,6 +407,7 @@ func parseBoot(args []string) (bootOptions, error) {
 	fs.BoolVar(&opts.stdin, "i", false, "Pass stdin to the command, which otherwise reads /dev/null")
 	fs.Var(&opts.volumes, "v", "Mount a directory of the host, as source:target, with :ro to make it read-only (repeatable)")
 	fs.Var(&opts.scratch, "scratch", "Hold what the command writes on a disk of this size, from "+formatSize(minScratch)+" to "+formatSize(maxScratch)+", e.g. 20G, thrown away with the VM, instead of in memory (needs mkfs.ext4 from the kernel image)")
+	fs.BoolVar(&opts.system, "system", false, "Boot the image as a machine: its init, "+strings.Join(guest.SystemInits, " or ")+", runs as PID 1, and the VM stops when it powers off")
 	opts.backend = backendFlags(fs)
 
 	args, command, hasCommand := splitCommand(args)
@@ -426,6 +430,17 @@ func parseBoot(args []string) (bootOptions, error) {
 	}
 	if opts.scratch != 0 && (opts.scratch < minScratch || opts.scratch > maxScratch) {
 		return bootOptions{}, fmt.Errorf("-scratch must be between %s and %s", formatSize(minScratch), formatSize(maxScratch))
+	}
+	if opts.system {
+		// They're for a command, which system mode doesn't run yet.
+		switch {
+		case hasCommand:
+			return bootOptions{}, errors.New("-system doesn't run a command yet: boot without one, and log in on the console with -t")
+		case opts.stdin:
+			return bootOptions{}, errors.New("-system doesn't take -i yet: it runs no command to read stdin")
+		case len(opts.env) > 0:
+			return bootOptions{}, errors.New("-system doesn't take -e yet: it runs no command to pass the environment to")
+		}
 	}
 	return opts, finish()
 }
@@ -463,17 +478,7 @@ func runBoot(args []string) error {
 	if err != nil {
 		return err
 	}
-	// As with docker run, the command replaces the image's command, but
-	// not its entrypoint.
-	if opts.command != nil {
-		imageConfig.Cmd = opts.command
-	}
-	// The last value of a variable wins, so these override the image's.
-	imageConfig.Env = append(imageConfig.Env, opts.env...)
-	if opts.tty {
-		imageConfig.Env = terminalEnv(imageConfig.Env)
-	}
-	config, err := guest.FromImage(imageConfig)
+	config, err := guestConfig(opts, imageConfig)
 	if err != nil {
 		return err
 	}
@@ -537,6 +542,10 @@ func runBoot(args []string) error {
 		Stdin:     config.Stdin,
 		Shares:    shares,
 		MAC:       mac,
+		System:    config.System,
+		Rows:      config.Rows,
+		Columns:   config.Columns,
+		Term:      defaultTerm,
 	})
 	if err != nil {
 		return err
@@ -579,6 +588,27 @@ func acquireSlot() *macslot.Slot {
 		log.Printf("all %d MAC addresses are in use, using a random one\n", macslot.Slots)
 	}
 	return slot
+}
+
+// guestConfig returns init's configuration for the image, as the
+// options change it. In system mode, the image's own init runs instead
+// of its command, so its command, environment, user and working
+// directory don't apply.
+func guestConfig(opts bootOptions, imageConfig ocispec.ImageConfig) (guest.Config, error) {
+	if opts.system {
+		return guest.Config{Protocol: guest.Protocol, System: true}, nil
+	}
+	// As with docker run, the command replaces the image's command, but
+	// not its entrypoint.
+	if opts.command != nil {
+		imageConfig.Cmd = opts.command
+	}
+	// The last value of a variable wins, so these override the image's.
+	imageConfig.Env = append(imageConfig.Env, opts.env...)
+	if opts.tty {
+		imageConfig.Env = terminalEnv(imageConfig.Env)
+	}
+	return guest.FromImage(imageConfig)
 }
 
 // configure sets how init runs the command from the options: with a

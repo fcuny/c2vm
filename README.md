@@ -98,6 +98,23 @@ cat run.sh | ./c2vm boot -i fedora -- bash
 ./c2vm boot -e GREETING=hello alpine -- sh -c 'echo $GREETING'
 ```
 
+`-system` boots the image as a machine instead of running its command, for images built to boot, such as [bootc](https://bootc-dev.github.io/bootc/) images. `c2vm-init` assembles the root and mounts the `-v` directories as usual, then hands PID 1 to the image's own init: `/sbin/init`, or `/usr/lib/systemd/systemd`. With `-t`, your terminal gets the guest's login prompt. Without it, the VM runs headless, and systemd's messages go to stderr.
+
+```sh
+./c2vm boot -system -t quay.io/fedora/fedora-bootc:42
+```
+
+The VM stops when the guest powers off (`systemctl poweroff`), and c2vm exits 0. Ctrl-] with `-t`, or Ctrl-C without it, stops it as for a command. `systemctl reboot` restarts the guest in place, with a fresh writable layer. If the image has neither init, c2vm fails with exit status 1. For now, system mode has these limits:
+
+- It runs no command: a command after `--`, `-i` and `-e` are refused.
+- With `-t`, the console gets your terminal's size at boot, but doesn't follow it when it changes: run `stty rows <rows> cols <columns>` in the guest. The size and `TERM` (`xterm-256color`) go on the kernel command line for systemd, so other inits get neither.
+- The guest runs c2vm's kernel, not the image's, so the image's kernel modules don't load.
+- SELinux is off (`selinux=0`). bootc images keep their files' labels in their ostree repository, for `bootc install` to apply, and c2vm boots the files without them. Fedora's policy would then stop the boot.
+- bootc images have no password for root. Logging in on the console needs a user added to the image.
+- Units that manage a real disk fail, e.g. `bootloader-update.service` on CentOS, which finds no `/boot` partition.
+- `systemctl halt` stops the guest's CPUs, but not the VM: stop it with Ctrl-] or Ctrl-C. Use `systemctl poweroff` instead.
+- A `-v` directory mounted at `/run` breaks the boot: systemd keeps it instead of mounting its own `/run`, and udev, D-Bus and logind then fail.
+
 `c2vm save` only pulls an image and converts it, and prints the path of the result:
 
 ```sh
