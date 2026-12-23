@@ -18,7 +18,7 @@ import (
 
 // defaultKernel is the image of the kernel VMs boot by default, built by
 // .github/workflows/kernel.yml.
-const defaultKernel = "ghcr.io/fcuny/c2vm-kernel:7.3"
+const defaultKernel = "ghcr.io/fcuny/c2vm-kernel:7.4"
 
 // Where kernel images, and directories laid out like them, keep their
 // files.
