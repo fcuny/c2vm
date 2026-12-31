@@ -6,6 +6,7 @@ require (
 	github.com/Code-Hex/vz/v4 v4.0.0-20261122092410-ffbfbb031fb5
 	github.com/Microsoft/hcsshim v0.14.1
 	github.com/creack/pty v1.1.24
+	github.com/cyphar/filepath-securejoin v0.7.0
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/renameio/v2 v2.0.2
 	github.com/opencontainers/image-spec v1.1.1

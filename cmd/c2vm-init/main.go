@@ -616,14 +616,15 @@ func mountFilesystems() {
 // mountFilesystems, a failure is fatal: the command expects them.
 func mountShares(mounts []guest.Mount) error {
 	for _, m := range mounts {
-		if err := os.MkdirAll(m.Target, 0755); err != nil {
+		dir, err := guest.MakeMountPoint("/", m.Target)
+		if err != nil {
 			return fmt.Errorf("mount %s: %w", m.Target, err)
 		}
 		var flags uintptr
 		if m.ReadOnly {
 			flags |= unix.MS_RDONLY
 		}
-		if err := unix.Mount(m.Tag, m.Target, "virtiofs", flags, ""); err != nil {
+		if err := unix.Mount(m.Tag, dir, "virtiofs", flags, ""); err != nil {
 			return fmt.Errorf("mount %s: %w", m.Target, err)
 		}
 	}
