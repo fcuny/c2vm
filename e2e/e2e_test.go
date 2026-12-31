@@ -950,6 +950,56 @@ func TestSystemExecFails(t *testing.T) {
 	}
 }
 
+// danglingLink returns a directory to share on /links, before a share on
+// /links/mnt/share: its mnt is a link to a directory the image doesn't
+// have, as /mnt is on bootc images. alpine has no such link itself.
+func danglingLink(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	if err := os.Symlink("../var/missing/mnt", filepath.Join(dir, "mnt")); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestVolumeDanglingLink(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "in"), []byte("from the host\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Through the link, and where it points.
+	out, code := boot(t, bootCmd(t, "-v", danglingLink(t)+":/links", "-v", dir+":/links/mnt/share", image, "--",
+		"cat", "/links/mnt/share/in", "/var/missing/mnt/share/in"))
+	if code != 0 {
+		t.Errorf("exit status %d, want 0", code)
+	}
+	if want := "from the host\nfrom the host\n"; out != want {
+		t.Errorf("output %q, want %q", out, want)
+	}
+}
+
+// TestSystemDanglingLink is TestVolumeDanglingLink in system mode, with
+// a stand-in for the image's init, as in TestSystem.
+func TestSystemDanglingLink(t *testing.T) {
+	t.Parallel()
+	sbin, dir := t.TempDir(), t.TempDir()
+	script := "#!/bin/sh\necho 'from the guest' > /var/missing/mnt/share/out\nexec /bin/busybox poweroff -f\n"
+	if err := os.WriteFile(filepath.Join(sbin, "init"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := bootCmd(t, "-system", "-v", sbin+":/sbin", "-v", danglingLink(t)+":/links", "-v", dir+":/links/mnt/share", image)
+	_, stderr, code := bootOutputs(t, cmd)
+	if code != 0 {
+		t.Errorf("exit status %d, want 0\n%s", code, stderr)
+	}
+	if got, err := os.ReadFile(filepath.Join(dir, "out")); err != nil || string(got) != "from the guest\n" {
+		t.Errorf("the guest wrote %q (%v), want %q\n%s", got, err, "from the guest\n", stderr)
+	}
+}
+
 // writeRoot writes count MiB to /, the overlay, whose writable layer
 // holds it, then prints the size of / in KiB.
 const writeRoot = `dd if=/dev/zero of=/big bs=1M count=%d 2>&1 && df -k / | awk 'NR == 2 { print $2 }'`
