@@ -887,6 +887,69 @@ func TestVolume(t *testing.T) {
 	}
 }
 
+// TestSystem boots in system mode, with a stand-in for the image's init:
+// a script on a share mounted over /sbin, which records its PID there and
+// powers off. Booting a real systemd image takes one of a few hundred
+// MiB, too much to pull for every run.
+func TestSystem(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho $$ > /sbin/pid\nexec /bin/busybox poweroff -f\n"
+	// Executable on the host: root gets no exemption from mode bits on a
+	// share.
+	if err := os.WriteFile(filepath.Join(dir, "init"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := bootCmd(t, "-system", "-v", dir+":/sbin", image)
+	_, stderr, code := bootOutputs(t, cmd)
+	if code != 0 {
+		t.Errorf("exit status %d, want 0\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "the guest powered off") {
+		t.Errorf("c2vm didn't say the guest powered off:\n%s", stderr)
+	}
+	// The image's init is PID 1, as systemd needs.
+	if got, err := os.ReadFile(filepath.Join(dir, "pid")); err != nil || string(got) != "1\n" {
+		t.Errorf("init ran as PID %q (%v), want 1", got, err)
+	}
+}
+
+// TestSystemNoInit boots in system mode an image without an init: alpine,
+// with an empty share over /sbin to hide busybox's.
+func TestSystemNoInit(t *testing.T) {
+	t.Parallel()
+	cmd := bootCmd(t, "-system", "-v", t.TempDir()+":/sbin", image)
+	_, stderr, code := bootOutputs(t, cmd)
+	if code != 1 {
+		t.Errorf("exit status %d, want 1\n%s", code, stderr)
+	}
+	for _, path := range []string{"/sbin/init", "/usr/lib/systemd/systemd"} {
+		if !strings.Contains(stderr, path) {
+			t.Errorf("the error doesn't name %s:\n%s", path, stderr)
+		}
+	}
+}
+
+// TestSystemExecFails boots in system mode an init the kernel can't run:
+// executable, but neither ELF nor a script, so exec fails with ENOEXEC
+// and c2vm-init reports it instead of panicking as PID 1.
+func TestSystemExecFails(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "init"), []byte("not a program\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := bootCmd(t, "-system", "-v", dir+":/sbin", image)
+	_, stderr, code := bootOutputs(t, cmd)
+	if code != 1 {
+		t.Errorf("exit status %d, want 1\n%s", code, stderr)
+	}
+	if !strings.Contains(stderr, "starting /sbin/init: exec format error") {
+		t.Errorf("c2vm-init didn't say why /sbin/init didn't start:\n%s", stderr)
+	}
+}
+
 // writeRoot writes count MiB to /, the overlay, whose writable layer
 // holds it, then prints the size of / in KiB.
 const writeRoot = `dd if=/dev/zero of=/big bs=1M count=%d 2>&1 && df -k / | awk 'NR == 2 { print $2 }'`

@@ -51,7 +51,7 @@ const (
 // init whose binary doesn't have it, which the check in init puts there.
 // Change it whenever a c2vm and a c2vm-init built apart would
 // misunderstand each other.
-const Protocol = "c2vm-init protocol 4"
+const Protocol = "c2vm-init protocol 5"
 
 // DefaultPath is the PATH used when the image doesn't set one, the same
 // as Docker's.
@@ -61,8 +61,12 @@ const DefaultPath = "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bi
 type Config struct {
 	// Protocol is the Protocol of the c2vm that wrote the configuration.
 	Protocol string `json:"protocol"`
+	// System boots the image as a machine: once the root is assembled and
+	// the shares mounted, init hands PID 1 to the image's own init (see
+	// SystemInits), instead of running Args.
+	System bool `json:"system,omitempty"`
 	// Args is the command to run: the image's Entrypoint followed by its
-	// Cmd.
+	// Cmd. It's required, unless System is set, which rules it out.
 	Args []string `json:"args"`
 	// Env is the environment, as KEY=value pairs.
 	Env []string `json:"env,omitempty"`
@@ -136,8 +140,11 @@ func ReadConfig(path string) (Config, error) {
 	if err := json.Unmarshal(data, &c); err != nil {
 		return Config{}, fmt.Errorf("parsing %s: %w", path, err)
 	}
-	if len(c.Args) == 0 {
+	if len(c.Args) == 0 && !c.System {
 		return Config{}, fmt.Errorf("%s has no command to run", path)
+	}
+	if len(c.Args) != 0 && c.System {
+		return Config{}, fmt.Errorf("%s has a command to run in system mode", path)
 	}
 	switch c.Shutdown {
 	case "":
